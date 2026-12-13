@@ -95,14 +95,4 @@ async function notify(request, env) {
 // Status satu donasi, dipakai halaman untuk menampilkan ucapan terima kasih
 async function status(url, env) {
   const row = await env.DB.prepare("SELECT name, amount, status FROM donations WHERE order_id = ?")
-    .bind(url.searchParams.get("order_id") ?? "").first();
-  return row ? json(row) : json({ error: "Tidak ditemukan" }, 404);
-}
-
-async function top(env) {
-  // Nominal terbesar dulu; jika sama, yang lebih dulu membayar di atas
-  const { results } = await env.DB.prepare(
-    "SELECT name, amount FROM donations WHERE status = 'paid' AND amount >= 2500 ORDER BY amount DESC, paid_at ASC, rowid ASC"
-  ).all();
-  return json(results);
-}
+    .bind(url.searchParams.get("order_id") ??
