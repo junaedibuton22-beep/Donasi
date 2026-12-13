@@ -26,22 +26,30 @@ export default {
       if (url.pathname === "/api/donate" && request.method === "POST") {
         return await donate(request, env, url);
       }
+
       if (url.pathname === "/api/notification" && request.method === "POST") {
         return await notify(request, env);
       }
+
       if (url.pathname === "/api/status" && request.method === "GET") {
         return await status(url, env);
       }
+
       if (url.pathname === "/api/top" && request.method === "GET") {
         return await top(env);
       }
+
       return json({ error: "Tidak ditemukan" }, 404);
     } catch (error) {
-      console.error(JSON.stringify({
+      console.error("WORKER_ERROR", JSON.stringify({
         path: url.pathname,
-        error: String(error?.message || error)
+        error: String(error?.message || error),
+        stack: String(error?.stack || "")
       }));
-      return json({ error: "Terjadi kesalahan server. Silakan coba lagi." }, 500);
+
+      return json({
+        error: "Terjadi kesalahan server. Silakan coba lagi."
+      }, 500);
     }
   }
 };
@@ -69,17 +77,25 @@ function fromHex(hex) {
   if (typeof hex !== "string" || !/^(?:[0-9a-f]{2})+$/i.test(hex)) {
     throw new Error("Data hash tidak valid");
   }
+
   const out = new Uint8Array(hex.length / 2);
+
   for (let i = 0; i < out.length; i++) {
     out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
+
   return out;
 }
 
 function constantTimeEqual(a, b) {
   if (a.length !== b.length) return false;
+
   let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+
   return diff === 0;
 }
 
@@ -107,11 +123,15 @@ async function hashPin(pin, saltHex) {
     256
   );
 
-  return { salt: toHex(salt), hash: toHex(bits) };
+  return {
+    salt: toHex(salt),
+    hash: toHex(bits)
+  };
 }
 
 async function verifyPin(pin, saltHex, expectedHex) {
   const result = await hashPin(pin, saltHex);
+
   return constantTimeEqual(
     fromHex(result.hash),
     fromHex(expectedHex)
@@ -158,7 +178,11 @@ async function getOrCreateDonor(env, name, pin) {
       "SELECT id, name, pin_salt, pin_hash FROM donors WHERE name_key = ?"
     ).bind(key).first();
 
-    if (!existing) throw error;
+    if (!existing) {
+      throw new Error(
+        "DONOR_INSERT_FAILED: " + String(error?.message || error)
+      );
+    }
 
     const valid = await verifyPin(
       pin,
@@ -173,6 +197,7 @@ async function getOrCreateDonor(env, name, pin) {
     }
 
     donor = existing;
+
     return { donor };
   }
 
@@ -260,7 +285,9 @@ async function donate(request, env, url) {
   );
 
   if (!env.DB) {
-    return json({ error: "Database belum terhubung." }, 500);
+    return json({
+      error: "Database belum terhubung."
+    }, 500);
   }
 
   if (!env.MIDTRANS_SERVER_KEY) {
@@ -275,7 +302,9 @@ async function donate(request, env, url) {
   const pin = String(body.pin ?? "");
 
   if (!name || !/\S/.test(name)) {
-    return json({ error: "Nama wajib diisi." }, 400);
+    return json({
+      error: "Nama wajib diisi."
+    }, 400);
   }
 
   if (
@@ -295,7 +324,19 @@ async function donate(request, env, url) {
   }
 
   const key = nameKey(name);
-  const rate = await checkPinRateLimit(env, request, key);
+
+  let rate;
+
+  try {
+    rate = await checkPinRateLimit(env, request, key);
+  } catch (error) {
+    console.error("DONATE_STAGE_RATE_LIMIT", String(error?.message || error));
+
+    return json({
+      error: "Gagal memeriksa batas percobaan PIN.",
+      diagnostic: String(error?.message || error)
+    }, 500);
+  }
 
   if (rate.blocked) {
     return json({
@@ -303,30 +344,69 @@ async function donate(request, env, url) {
     }, 429);
   }
 
-  const account = await getOrCreateDonor(env, name, pin);
+  let account;
 
-  if (account.error) {
-    await recordPinFailure(env, rate.attemptKey);
-    return json({ error: account.error }, 401);
+  try {
+    account = await getOrCreateDonor(env, name, pin);
+  } catch (error) {
+    console.error("DONATE_STAGE_DONOR", JSON.stringify({
+      error: String(error?.message || error),
+      stack: String(error?.stack || "")
+    }));
+
+    return json({
+      error: "Gagal memproses akun donatur.",
+      diagnostic: String(error?.message || error).slice(0, 300)
+    }, 500);
   }
 
-  await clearPinFailures(env, rate.attemptKey);
+  if (account.error) {
+    try {
+      await recordPinFailure(env, rate.attemptKey);
+    } catch (error) {
+      console.error("DONATE_STAGE_RECORD_PIN", String(error?.message || error));
+    }
+
+    return json({
+      error: account.error
+    }, 401);
+  }
+
+  try {
+    await clearPinFailures(env, rate.attemptKey);
+  } catch (error) {
+    console.error("DONATE_STAGE_CLEAR_PIN", String(error?.message || error));
+
+    return json({
+      error: "Gagal memperbarui catatan percobaan PIN.",
+      diagnostic: String(error?.message || error)
+    }, 500);
+  }
 
   const donor = account.donor;
   const orderId = "DON-" + crypto.randomUUID();
   const now = Date.now();
 
-  await env.DB.prepare(
-    `INSERT INTO donations
-     (order_id, donor_id, name, amount, status, created_at)
-     VALUES (?, ?, ?, ?, 'pending', ?)`
-  ).bind(
-    orderId,
-    donor.id,
-    donor.name,
-    amount,
-    now
-  ).run();
+  try {
+    await env.DB.prepare(
+      `INSERT INTO donations
+       (order_id, donor_id, name, amount, status, created_at)
+       VALUES (?, ?, ?, ?, 'pending', ?)`
+    ).bind(
+      orderId,
+      donor.id,
+      donor.name,
+      amount,
+      now
+    ).run();
+  } catch (error) {
+    console.error("DONATE_STAGE_DONATION_INSERT", String(error?.message || error));
+
+    return json({
+      error: "Gagal menyimpan data donasi.",
+      diagnostic: String(error?.message || error).slice(0, 300)
+    }, 500);
+  }
 
   if (
     env.DEMO_MODE === "true" &&
@@ -386,15 +466,20 @@ async function donate(request, env, url) {
        WHERE order_id = ? AND status = 'pending'`
     ).bind(orderId).run();
 
-    throw error;
+    console.error("DONATE_STAGE_MIDTRANS_FETCH", String(error?.message || error));
+
+    return json({
+      error: "Tidak dapat menghubungi Midtrans.",
+      diagnostic: String(error?.message || error).slice(0, 300)
+    }, 502);
   }
 
   const data = await midtransResponse.json().catch(() => ({}));
 
   if (!midtransResponse.ok || !data.redirect_url) {
-    console.error(JSON.stringify({
-      midtrans_status: midtransResponse.status,
-      midtrans: data
+    console.error("DONATE_STAGE_MIDTRANS_RESPONSE", JSON.stringify({
+      status: midtransResponse.status,
+      response: data
     }));
 
     await env.DB.prepare(
@@ -404,7 +489,11 @@ async function donate(request, env, url) {
     ).bind(orderId).run();
 
     return json({
-      error: "Gagal membuat pembayaran. Silakan coba lagi."
+      error: "Gagal membuat pembayaran. Silakan coba lagi.",
+      diagnostic: {
+        midtrans_status: midtransResponse.status,
+        midtrans_response: data
+      }
     }, 502);
   }
 
@@ -441,7 +530,9 @@ async function notify(request, env) {
   const expectedHex = encoder.encode(toHex(expected));
 
   if (!constantTimeEqual(given, expectedHex)) {
-    return json({ error: "Signature tidak valid." }, 403);
+    return json({
+      error: "Signature tidak valid."
+    }, 403);
   }
 
   const order = await env.DB.prepare(
@@ -450,7 +541,9 @@ async function notify(request, env) {
   ).bind(String(notification.order_id)).first();
 
   if (!order) {
-    return json({ error: "Order tidak ditemukan." }, 404);
+    return json({
+      error: "Order tidak ditemukan."
+    }, 404);
   }
 
   const notifiedAmount = Number(notification.gross_amount);
@@ -498,7 +591,9 @@ async function status(url, env) {
   const orderId = url.searchParams.get("order_id") || "";
 
   if (!/^DON-[0-9a-f-]{36}$/i.test(orderId)) {
-    return json({ error: "Order tidak valid." }, 400);
+    return json({
+      error: "Order tidak valid."
+    }, 400);
   }
 
   const row = await env.DB.prepare(
