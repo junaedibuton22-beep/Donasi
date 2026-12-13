@@ -1,4 +1,4 @@
-code = r'''const json = (data, status = 200) =>
+const json = (data, status = 200) =>
   Response.json(data, {
     status,
     headers: {
@@ -84,7 +84,10 @@ function constantTimeEqual(a, b) {
 }
 
 async function hashPin(pin, saltHex) {
-  const salt = saltHex ? fromHex(saltHex) : crypto.getRandomValues(new Uint8Array(16));
+  const salt = saltHex
+    ? fromHex(saltHex)
+    : crypto.getRandomValues(new Uint8Array(16));
+
   const key = await crypto.subtle.importKey(
     "raw",
     encoder.encode(pin),
@@ -92,45 +95,83 @@ async function hashPin(pin, saltHex) {
     false,
     ["deriveBits"]
   );
+
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ITERATIONS },
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt,
+      iterations: PBKDF2_ITERATIONS
+    },
     key,
     256
   );
+
   return { salt: toHex(salt), hash: toHex(bits) };
 }
 
 async function verifyPin(pin, saltHex, expectedHex) {
   const result = await hashPin(pin, saltHex);
-  return constantTimeEqual(fromHex(result.hash), fromHex(expectedHex));
+  return constantTimeEqual(
+    fromHex(result.hash),
+    fromHex(expectedHex)
+  );
 }
 
 async function getOrCreateDonor(env, name, pin) {
   const key = nameKey(name);
+
   let donor = await env.DB.prepare(
     "SELECT id, name, pin_salt, pin_hash FROM donors WHERE name_key = ?"
   ).bind(key).first();
 
   if (donor) {
-    const valid = await verifyPin(pin, donor.pin_salt, donor.pin_hash);
-    if (!valid) return { error: "PIN salah untuk nama tersebut." };
+    const valid = await verifyPin(
+      pin,
+      donor.pin_salt,
+      donor.pin_hash
+    );
+
+    if (!valid) {
+      return { error: "PIN salah untuk nama tersebut." };
+    }
+
     return { donor };
   }
 
   const credential = await hashPin(pin);
+
   try {
     await env.DB.prepare(
-      `INSERT INTO donors (name, name_key, pin_salt, pin_hash, created_at)
+      `INSERT INTO donors
+       (name, name_key, pin_salt, pin_hash, created_at)
        VALUES (?, ?, ?, ?, ?)`
-    ).bind(name, key, credential.salt, credential.hash, Date.now()).run();
+    ).bind(
+      name,
+      key,
+      credential.salt,
+      credential.hash,
+      Date.now()
+    ).run();
   } catch (error) {
-    // Jika dua pendaftaran nama yang sama terjadi bersamaan, ambil akun pemenang.
     const existing = await env.DB.prepare(
       "SELECT id, name, pin_salt, pin_hash FROM donors WHERE name_key = ?"
     ).bind(key).first();
+
     if (!existing) throw error;
-    const valid = await verifyPin(pin, existing.pin_salt, existing.pin_hash);
-    if (!valid) return { error: "Nama sudah terdaftar. Periksa kembali PIN-mu." };
+
+    const valid = await verifyPin(
+      pin,
+      existing.pin_salt,
+      existing.pin_hash
+    );
+
+    if (!valid) {
+      return {
+        error: "Nama sudah terdaftar. Periksa kembali PIN-mu."
+      };
+    }
+
     donor = existing;
     return { donor };
   }
@@ -139,7 +180,10 @@ async function getOrCreateDonor(env, name, pin) {
     "SELECT id, name, pin_salt, pin_hash FROM donors WHERE name_key = ?"
   ).bind(key).first();
 
-  if (!donor) throw new Error("Gagal mengambil data donatur yang baru dibuat");
+  if (!donor) {
+    throw new Error("Gagal mengambil data donatur yang baru dibuat");
+  }
+
   return { donor, created: true };
 }
 
@@ -149,17 +193,22 @@ async function checkPinRateLimit(env, request, key) {
   const now = Date.now();
 
   const row = await env.DB.prepare(
-    "SELECT window_start, attempts, blocked_until FROM pin_attempts WHERE attempt_key = ?"
+    `SELECT window_start, attempts, blocked_until
+     FROM pin_attempts WHERE attempt_key = ?`
   ).bind(attemptKey).first();
 
   if (row?.blocked_until && Number(row.blocked_until) > now) {
-    const seconds = Math.ceil((Number(row.blocked_until) - now) / 1000);
+    const seconds = Math.ceil(
+      (Number(row.blocked_until) - now) / 1000
+    );
+
     return { blocked: true, seconds };
   }
 
   if (!row || now - Number(row.window_start) >= RATE_LIMIT_WINDOW_MS) {
     await env.DB.prepare(
-      `INSERT INTO pin_attempts (attempt_key, window_start, attempts, blocked_until)
+      `INSERT INTO pin_attempts
+       (attempt_key, window_start, attempts, blocked_until)
        VALUES (?, ?, 0, NULL)
        ON CONFLICT(attempt_key) DO UPDATE SET
          window_start = excluded.window_start,
@@ -173,6 +222,7 @@ async function checkPinRateLimit(env, request, key) {
 
 async function recordPinFailure(env, attemptKey) {
   const now = Date.now();
+
   await env.DB.prepare(
     `UPDATE pin_attempts
      SET attempts = attempts + 1,
@@ -181,7 +231,11 @@ async function recordPinFailure(env, attemptKey) {
            ELSE blocked_until
          END
      WHERE attempt_key = ?`
-  ).bind(RATE_LIMIT_MAX, now + RATE_LIMIT_BLOCK_MS, attemptKey).run();
+  ).bind(
+    RATE_LIMIT_MAX,
+    now + RATE_LIMIT_BLOCK_MS,
+    attemptKey
+  ).run();
 }
 
 async function clearPinFailures(env, attemptKey) {
@@ -191,16 +245,28 @@ async function clearPinFailures(env, attemptKey) {
 }
 
 async function sha256Hex(value) {
-  return toHex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+  return toHex(
+    await crypto.subtle.digest(
+      "SHA-256",
+      encoder.encode(value)
+    )
+  );
 }
 
 async function donate(request, env, url) {
-  // Pemeriksaan aman: hanya mencatat true/false, tidak pernah mencatat isi Secret.
-  console.log("MIDTRANS KEY TERBACA:", Boolean(env.MIDTRANS_SERVER_KEY));
+  console.log(
+    "MIDTRANS KEY TERBACA:",
+    Boolean(env.MIDTRANS_SERVER_KEY)
+  );
 
-  if (!env.DB) return json({ error: "Database belum terhubung." }, 500);
+  if (!env.DB) {
+    return json({ error: "Database belum terhubung." }, 500);
+  }
+
   if (!env.MIDTRANS_SERVER_KEY) {
-    return json({ error: "Konfigurasi pembayaran belum lengkap." }, 500);
+    return json({
+      error: "Konfigurasi pembayaran belum lengkap."
+    }, 500);
   }
 
   const body = await request.json().catch(() => ({}));
@@ -211,15 +277,26 @@ async function donate(request, env, url) {
   if (!name || !/\S/.test(name)) {
     return json({ error: "Nama wajib diisi." }, 400);
   }
-  if (!Number.isInteger(amount) || amount < DONATION_MIN || amount > DONATION_MAX) {
-    return json({ error: "Nominal harus Rp1.000 sampai Rp10.000.000." }, 400);
+
+  if (
+    !Number.isInteger(amount) ||
+    amount < DONATION_MIN ||
+    amount > DONATION_MAX
+  ) {
+    return json({
+      error: "Nominal harus Rp1.000 sampai Rp10.000.000."
+    }, 400);
   }
+
   if (!new RegExp(`^\\d{${PIN_MIN},${PIN_MAX}}$`).test(pin)) {
-    return json({ error: `PIN harus ${PIN_MIN} sampai ${PIN_MAX} angka.` }, 400);
+    return json({
+      error: `PIN harus ${PIN_MIN} sampai ${PIN_MAX} angka.`
+    }, 400);
   }
 
   const key = nameKey(name);
   const rate = await checkPinRateLimit(env, request, key);
+
   if (rate.blocked) {
     return json({
       error: `Terlalu banyak percobaan PIN. Coba lagi dalam ${rate.seconds} detik.`
@@ -227,10 +304,12 @@ async function donate(request, env, url) {
   }
 
   const account = await getOrCreateDonor(env, name, pin);
+
   if (account.error) {
     await recordPinFailure(env, rate.attemptKey);
     return json({ error: account.error }, 401);
   }
+
   await clearPinFailures(env, rate.attemptKey);
 
   const donor = account.donor;
@@ -238,16 +317,31 @@ async function donate(request, env, url) {
   const now = Date.now();
 
   await env.DB.prepare(
-    `INSERT INTO donations (order_id, donor_id, name, amount, status, created_at)
+    `INSERT INTO donations
+     (order_id, donor_id, name, amount, status, created_at)
      VALUES (?, ?, ?, ?, 'pending', ?)`
-  ).bind(orderId, donor.id, donor.name, amount, now).run();
+  ).bind(
+    orderId,
+    donor.id,
+    donor.name,
+    amount,
+    now
+  ).run();
 
-  // Mode demo hanya boleh digunakan secara sengaja dan tidak boleh aktif di produksi.
-  if (env.DEMO_MODE === "true" && env.MIDTRANS_PRODUCTION !== "true") {
+  if (
+    env.DEMO_MODE === "true" &&
+    env.MIDTRANS_PRODUCTION !== "true"
+  ) {
     await env.DB.prepare(
-      "UPDATE donations SET status = 'paid', paid_at = ? WHERE order_id = ?"
+      `UPDATE donations
+       SET status = 'paid', paid_at = ?
+       WHERE order_id = ?`
     ).bind(Date.now(), orderId).run();
-    return json({ redirect_url: `/?donasi=${encodeURIComponent(orderId)}`, order_id: orderId });
+
+    return json({
+      redirect_url: `/?donasi=${encodeURIComponent(orderId)}`,
+      order_id: orderId
+    });
   }
 
   const host = env.MIDTRANS_PRODUCTION === "true"
@@ -255,49 +349,95 @@ async function donate(request, env, url) {
     : "app.sandbox.midtrans.com";
 
   let midtransResponse;
+
   try {
-    midtransResponse = await fetch(`https://${host}/snap/v1/transactions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: "Basic " + btoa(`${env.MIDTRANS_SERVER_KEY}:`)
-      },
-      body: JSON.stringify({
-        transaction_details: { order_id: orderId, gross_amount: amount },
-        customer_details: { first_name: donor.name },
-        expiry: { unit: "minutes", duration: 15 },
-        callbacks: { finish: `${url.origin}/?donasi=${encodeURIComponent(orderId)}` }
-      })
-    });
+    midtransResponse = await fetch(
+      `https://${host}/snap/v1/transactions`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Authorization:
+            "Basic " + btoa(`${env.MIDTRANS_SERVER_KEY}:`)
+        },
+        body: JSON.stringify({
+          transaction_details: {
+            order_id: orderId,
+            gross_amount: amount
+          },
+          customer_details: {
+            first_name: donor.name
+          },
+          expiry: {
+            unit: "minutes",
+            duration: 15
+          },
+          callbacks: {
+            finish: `${url.origin}/?donasi=${encodeURIComponent(orderId)}`
+          }
+        })
+      }
+    );
   } catch (error) {
     await env.DB.prepare(
-      "UPDATE donations SET status = 'failed' WHERE order_id = ? AND status = 'pending'"
+      `UPDATE donations
+       SET status = 'failed'
+       WHERE order_id = ? AND status = 'pending'`
     ).bind(orderId).run();
+
     throw error;
   }
 
   const data = await midtransResponse.json().catch(() => ({}));
+
   if (!midtransResponse.ok || !data.redirect_url) {
-    console.error(JSON.stringify({ midtrans_status: midtransResponse.status, midtrans: data }));
+    console.error(JSON.stringify({
+      midtrans_status: midtransResponse.status,
+      midtrans: data
+    }));
+
     await env.DB.prepare(
-      "UPDATE donations SET status = 'failed' WHERE order_id = ? AND status = 'pending'"
+      `UPDATE donations
+       SET status = 'failed'
+       WHERE order_id = ? AND status = 'pending'`
     ).bind(orderId).run();
-    return json({ error: "Gagal membuat pembayaran. Silakan coba lagi." }, 502);
+
+    return json({
+      error: "Gagal membuat pembayaran. Silakan coba lagi."
+    }, 502);
   }
 
-  return json({ redirect_url: data.redirect_url, order_id: orderId });
+  return json({
+    redirect_url: data.redirect_url,
+    order_id: orderId
+  });
 }
 
 async function notify(request, env) {
   const notification = await request.json().catch(() => null);
+
   if (!notification?.order_id || !notification?.signature_key) {
-    return json({ error: "Data notifikasi tidak valid." }, 400);
+    return json({
+      error: "Data notifikasi tidak valid."
+    }, 400);
   }
 
-  const rawSignature = `${notification.order_id}${notification.status_code}${notification.gross_amount}${env.MIDTRANS_SERVER_KEY}`;
-  const expected = await crypto.subtle.digest("SHA-512", encoder.encode(rawSignature));
-  const given = encoder.encode(String(notification.signature_key).toLowerCase());
+  const rawSignature =
+    `${notification.order_id}` +
+    `${notification.status_code}` +
+    `${notification.gross_amount}` +
+    `${env.MIDTRANS_SERVER_KEY}`;
+
+  const expected = await crypto.subtle.digest(
+    "SHA-512",
+    encoder.encode(rawSignature)
+  );
+
+  const given = encoder.encode(
+    String(notification.signature_key).toLowerCase()
+  );
+
   const expectedHex = encoder.encode(toHex(expected));
 
   if (!constantTimeEqual(given, expectedHex)) {
@@ -305,27 +445,48 @@ async function notify(request, env) {
   }
 
   const order = await env.DB.prepare(
-    "SELECT order_id, amount, status FROM donations WHERE order_id = ?"
+    `SELECT order_id, amount, status
+     FROM donations WHERE order_id = ?`
   ).bind(String(notification.order_id)).first();
 
-  if (!order) return json({ error: "Order tidak ditemukan." }, 404);
+  if (!order) {
+    return json({ error: "Order tidak ditemukan." }, 404);
+  }
 
   const notifiedAmount = Number(notification.gross_amount);
-  if (!Number.isFinite(notifiedAmount) || notifiedAmount !== Number(order.amount)) {
-    return json({ error: "Nominal notifikasi tidak cocok." }, 400);
+
+  if (
+    !Number.isFinite(notifiedAmount) ||
+    notifiedAmount !== Number(order.amount)
+  ) {
+    return json({
+      error: "Nominal notifikasi tidak cocok."
+    }, 400);
   }
 
   const transactionStatus = notification.transaction_status;
-  if (transactionStatus === "settlement" ||
-      (transactionStatus === "capture" && notification.fraud_status === "accept")) {
+
+  if (
+    transactionStatus === "settlement" ||
+    (
+      transactionStatus === "capture" &&
+      notification.fraud_status === "accept"
+    )
+  ) {
     await env.DB.prepare(
       `UPDATE donations
-       SET status = 'paid', paid_at = COALESCE(paid_at, ?)
+       SET status = 'paid',
+           paid_at = COALESCE(paid_at, ?)
        WHERE order_id = ? AND status != 'failed'`
     ).bind(Date.now(), order.order_id).run();
-  } else if (["cancel", "expire", "deny", "refund", "chargeback"].includes(transactionStatus)) {
+
+  } else if (
+    ["cancel", "expire", "deny", "refund", "chargeback"]
+      .includes(transactionStatus)
+  ) {
     await env.DB.prepare(
-      `UPDATE donations SET status = 'failed'
+      `UPDATE donations
+       SET status = 'failed'
        WHERE order_id = ? AND status = 'pending'`
     ).bind(order.order_id).run();
   }
@@ -335,15 +496,19 @@ async function notify(request, env) {
 
 async function status(url, env) {
   const orderId = url.searchParams.get("order_id") || "";
+
   if (!/^DON-[0-9a-f-]{36}$/i.test(orderId)) {
     return json({ error: "Order tidak valid." }, 400);
   }
 
   const row = await env.DB.prepare(
-    "SELECT name, amount, status FROM donations WHERE order_id = ?"
+    `SELECT name, amount, status
+     FROM donations WHERE order_id = ?`
   ).bind(orderId).first();
 
-  return row ? json(row) : json({ error: "Tidak ditemukan." }, 404);
+  return row
+    ? json(row)
+    : json({ error: "Tidak ditemukan." }, 404);
 }
 
 async function top(env) {
@@ -360,8 +525,3 @@ async function top(env) {
 
   return json(results || []);
 }
-'''
-
-path = Path("/mnt/data/index.js")
-path.write_text(code, encoding="utf-8")
-print(f"File siap: {path} ({len(code.splitlines())} baris)")
