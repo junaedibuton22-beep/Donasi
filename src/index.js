@@ -67,7 +67,9 @@ export default {
         return await adminResetPin(request, env);
       }
 
-      if (url.pathname === "/api/account/restore" && request.method === "POST") { return await donorRestoreAccount(request, env); }\n\n      if (url.pathname === "/api/donate" && request.method === "POST") {
+      if (url.pathname === "/api/account/restore" && request.method === "POST") { return await donorRestoreAccount(request, env); }
+
+      if (url.pathname === "/api/donate" && request.method === "POST") {
         return await donate(request, env, url);
       }
 
@@ -130,7 +132,9 @@ async function adminData(env) {
   return json({ rows: [...(result.results||[]),...(old.results||[])] });
 }
 
-async function donorRestoreAccount(request,env){if(!env.DB)return json({error:"Database belum terhubung."},500);const b=await request.json().catch(()=>({}));const name=normalizeName(b.name),pin=String(b.pin||"");if(!name||!/^\\d{6,12}$/.test(pin))return json({error:"Nama dan PIN 6–12 angka wajib diisi."},400);await purgeExpiredDonors(env);const d=await env.DB.prepare("SELECT id,pin_salt,pin_hash,purge_after,deleted_at FROM donors WHERE name_key=?").bind(nameKey(name)).first();if(!d||!d.deleted_at)return json({error:"Akun tidak ditemukan dalam daftar pemulihan."},404);if(Number(d.purge_after)<=Date.now()){await purgeExpiredDonors(env);return json({error:"Batas pemulihan 5 hari sudah habis."},410);}if(!await verifyPin(pin,d.pin_salt,d.pin_hash))return json({error:"PIN salah."},401);await env.DB.prepare("UPDATE donors SET deleted_at=NULL,purge_after=NULL WHERE id=?").bind(d.id).run();return json({ok:true});}\n\nasync function adminResetPin(request, env) {
+async function donorRestoreAccount(request,env){if(!env.DB)return json({error:"Database belum terhubung."},500);const b=await request.json().catch(()=>({}));const name=normalizeName(b.name),pin=String(b.pin||"");if(!name||!/^\\d{6,12}$/.test(pin))return json({error:"Nama dan PIN 6–12 angka wajib diisi."},400);await purgeExpiredDonors(env);const d=await env.DB.prepare("SELECT id,pin_salt,pin_hash,purge_after,deleted_at FROM donors WHERE name_key=?").bind(nameKey(name)).first();if(!d||!d.deleted_at)return json({error:"Akun tidak ditemukan dalam daftar pemulihan."},404);if(Number(d.purge_after)<=Date.now()){await purgeExpiredDonors(env);return json({error:"Batas pemulihan 5 hari sudah habis."},410);}if(!await verifyPin(pin,d.pin_salt,d.pin_hash))return json({error:"PIN salah."},401);await env.DB.prepare("UPDATE donors SET deleted_at=NULL,purge_after=NULL WHERE id=?").bind(d.id).run();return json({ok:true});}
+
+async function adminResetPin(request, env) {
   if (!env.DB) return json({ error: "Database belum terhubung." }, 500);
   const body = await request.json().catch(() => ({}));
   const donorId = Number(body.donor_id);
