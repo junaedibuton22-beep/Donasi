@@ -103,6 +103,9 @@ export default {
         error: "Kesalahan server: " + detail
       }, 500);
     }
+  },
+  async scheduled(controller, env, ctx) {
+    if (env.DB) ctx.waitUntil(purgeExpiredDonors(env));
   }
 };
 
@@ -120,8 +123,8 @@ async function adminDeleteAccount(request,env){const b=await request.json().catc
 async function adminRestoreAccount(request,env){const b=await request.json().catch(()=>({}));const id=Number(b.donor_id);if(!Number.isSafeInteger(id)||id<1)return json({error:"ID donatur tidak valid."},400);const d=await env.DB.prepare("SELECT id,deleted_at,purge_after FROM donors WHERE id=?").bind(id).first();if(!d)return json({error:"Batas pemulihan habis atau akun tidak ditemukan."},404);if(!d.deleted_at)return json({ok:true});if(Number(d.purge_after)<=Date.now()){await purgeExpiredDonors(env);return json({error:"Batas pemulihan 5 hari sudah habis."},410);}await env.DB.prepare("UPDATE donors SET deleted_at=NULL,purge_after=NULL WHERE id=?").bind(id).run();return json({ok:true});}
 
 async function adminData(env) {
-  await purgeExpiredDonors(env);
   if (!env.DB) return json({ error: "Database belum terhubung." }, 500);
+  await purgeExpiredDonors(env);
   const result = await env.DB.prepare(`SELECT d.id AS donor_id,d.name,d.created_at AS donor_created_at,d.deleted_at,d.purge_after,x.order_id,x.amount,x.status,x.created_at FROM donors d LEFT JOIN donations x ON x.donor_id=d.id ORDER BY d.created_at DESC,x.created_at DESC LIMIT 1000`).all();
   const old = await env.DB.prepare(`SELECT NULL AS donor_id,x.name,NULL AS donor_created_at,NULL AS deleted_at,NULL AS purge_after,x.order_id,x.amount,x.status,x.created_at FROM donations x LEFT JOIN donors d ON d.id=x.donor_id WHERE d.id IS NULL ORDER BY x.created_at DESC LIMIT 1000`).all();
   return json({ rows: [...(result.results||[]),...(old.results||[])] });
@@ -772,7 +775,7 @@ async function top(env) {
     `SELECT d.name, SUM(x.amount) AS amount
      FROM donations x
      JOIN donors d ON d.id = x.donor_id
-     WHERE x.status = 'paid'
+     WHERE x.status = 'paid' AND d.deleted_at IS NULL
      GROUP BY d.id, d.name
      HAVING SUM(x.amount) >= ?
      ORDER BY SUM(x.amount) DESC, MAX(x.paid_at) ASC
