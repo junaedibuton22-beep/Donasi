@@ -536,7 +536,7 @@ async function notify(request, env) {
 
   const orderId = String(notification.order_id || "");
   const statusCode = String(notification.status_code || "");
-  const grossMatch = rawBody.match(/"gross_amount"\s*:\\s*("(?:\\\\.|[^"\\\\])*"|[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?)/);
+  const grossMatch = rawBody.match(/"gross_amount"\s*:\s*("(?:\\.|[^"\\])*"|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/);
   let rawGrossAmount = String(notification.gross_amount ?? "");
 
   if (grossMatch) {
