@@ -18,6 +18,9 @@ const RATE_LIMIT_MAX = 8;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const RATE_LIMIT_BLOCK_MS = 15 * 60 * 1000;
 
+const errorMessage = (error) =>
+  String(error?.message || error || "Kesalahan tidak diketahui").slice(0, 300);
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -41,14 +44,16 @@ export default {
 
       return json({ error: "Tidak ditemukan" }, 404);
     } catch (error) {
+      const detail = errorMessage(error);
+
       console.error("WORKER_ERROR", JSON.stringify({
         path: url.pathname,
-        error: String(error?.message || error),
+        error: detail,
         stack: String(error?.stack || "")
       }));
 
       return json({
-        error: "Terjadi kesalahan server. Silakan coba lagi."
+        error: "Kesalahan server: " + detail
       }, 500);
     }
   }
@@ -180,7 +185,7 @@ async function getOrCreateDonor(env, name, pin) {
 
     if (!existing) {
       throw new Error(
-        "DONOR_INSERT_FAILED: " + String(error?.message || error)
+        "DONOR_INSERT_FAILED: " + errorMessage(error)
       );
     }
 
@@ -196,9 +201,7 @@ async function getOrCreateDonor(env, name, pin) {
       };
     }
 
-    donor = existing;
-
-    return { donor };
+    return { donor: existing };
   }
 
   donor = await env.DB.prepare(
@@ -279,11 +282,6 @@ async function sha256Hex(value) {
 }
 
 async function donate(request, env, url) {
-  console.log(
-    "MIDTRANS KEY TERBACA:",
-    Boolean(env.MIDTRANS_SERVER_KEY)
-  );
-
   if (!env.DB) {
     return json({
       error: "Database belum terhubung."
@@ -302,9 +300,7 @@ async function donate(request, env, url) {
   const pin = String(body.pin ?? "");
 
   if (!name || !/\S/.test(name)) {
-    return json({
-      error: "Nama wajib diisi."
-    }, 400);
+    return json({ error: "Nama wajib diisi." }, 400);
   }
 
   if (
@@ -324,17 +320,16 @@ async function donate(request, env, url) {
   }
 
   const key = nameKey(name);
-
   let rate;
 
   try {
     rate = await checkPinRateLimit(env, request, key);
   } catch (error) {
-    console.error("DONATE_STAGE_RATE_LIMIT", String(error?.message || error));
+    const detail = errorMessage(error);
+    console.error("DONATE_STAGE_RATE_LIMIT", detail);
 
     return json({
-      error: "Gagal memeriksa batas percobaan PIN.",
-      diagnostic: String(error?.message || error)
+      error: "Gagal memeriksa batas percobaan PIN: " + detail
     }, 500);
   }
 
@@ -349,14 +344,15 @@ async function donate(request, env, url) {
   try {
     account = await getOrCreateDonor(env, name, pin);
   } catch (error) {
+    const detail = errorMessage(error);
+
     console.error("DONATE_STAGE_DONOR", JSON.stringify({
-      error: String(error?.message || error),
+      error: detail,
       stack: String(error?.stack || "")
     }));
 
     return json({
-      error: "Gagal memproses akun donatur.",
-      diagnostic: String(error?.message || error).slice(0, 300)
+      error: "Gagal memproses akun donatur: " + detail
     }, 500);
   }
 
@@ -364,7 +360,7 @@ async function donate(request, env, url) {
     try {
       await recordPinFailure(env, rate.attemptKey);
     } catch (error) {
-      console.error("DONATE_STAGE_RECORD_PIN", String(error?.message || error));
+      console.error("DONATE_STAGE_RECORD_PIN", errorMessage(error));
     }
 
     return json({
@@ -375,11 +371,11 @@ async function donate(request, env, url) {
   try {
     await clearPinFailures(env, rate.attemptKey);
   } catch (error) {
-    console.error("DONATE_STAGE_CLEAR_PIN", String(error?.message || error));
+    const detail = errorMessage(error);
+    console.error("DONATE_STAGE_CLEAR_PIN", detail);
 
     return json({
-      error: "Gagal memperbarui catatan percobaan PIN.",
-      diagnostic: String(error?.message || error)
+      error: "Gagal memperbarui catatan percobaan PIN: " + detail
     }, 500);
   }
 
@@ -400,11 +396,11 @@ async function donate(request, env, url) {
       now
     ).run();
   } catch (error) {
-    console.error("DONATE_STAGE_DONATION_INSERT", String(error?.message || error));
+    const detail = errorMessage(error);
+    console.error("DONATE_STAGE_DONATION_INSERT", detail);
 
     return json({
-      error: "Gagal menyimpan data donasi.",
-      diagnostic: String(error?.message || error).slice(0, 300)
+      error: "Gagal menyimpan data donasi: " + detail
     }, 500);
   }
 
@@ -412,11 +408,17 @@ async function donate(request, env, url) {
     env.DEMO_MODE === "true" &&
     env.MIDTRANS_PRODUCTION !== "true"
   ) {
-    await env.DB.prepare(
-      `UPDATE donations
-       SET status = 'paid', paid_at = ?
-       WHERE order_id = ?`
-    ).bind(Date.now(), orderId).run();
+    try {
+      await env.DB.prepare(
+        `UPDATE donations
+         SET status = 'paid', paid_at = ?
+         WHERE order_id = ?`
+      ).bind(Date.now(), orderId).run();
+    } catch (error) {
+      return json({
+        error: "Gagal memperbarui status demo: " + errorMessage(error)
+      }, 500);
+    }
 
     return json({
       redirect_url: `/?donasi=${encodeURIComponent(orderId)}`,
@@ -460,17 +462,22 @@ async function donate(request, env, url) {
       }
     );
   } catch (error) {
-    await env.DB.prepare(
-      `UPDATE donations
-       SET status = 'failed'
-       WHERE order_id = ? AND status = 'pending'`
-    ).bind(orderId).run();
+    const detail = errorMessage(error);
 
-    console.error("DONATE_STAGE_MIDTRANS_FETCH", String(error?.message || error));
+    try {
+      await env.DB.prepare(
+        `UPDATE donations
+         SET status = 'failed'
+         WHERE order_id = ? AND status = 'pending'`
+      ).bind(orderId).run();
+    } catch (dbError) {
+      console.error("DONATE_STAGE_MIDTRANS_DB", errorMessage(dbError));
+    }
+
+    console.error("DONATE_STAGE_MIDTRANS_FETCH", detail);
 
     return json({
-      error: "Tidak dapat menghubungi Midtrans.",
-      diagnostic: String(error?.message || error).slice(0, 300)
+      error: "Tidak dapat menghubungi Midtrans: " + detail
     }, 502);
   }
 
@@ -482,18 +489,20 @@ async function donate(request, env, url) {
       response: data
     }));
 
-    await env.DB.prepare(
-      `UPDATE donations
-       SET status = 'failed'
-       WHERE order_id = ? AND status = 'pending'`
-    ).bind(orderId).run();
+    try {
+      await env.DB.prepare(
+        `UPDATE donations
+         SET status = 'failed'
+         WHERE order_id = ? AND status = 'pending'`
+      ).bind(orderId).run();
+    } catch (error) {
+      console.error("DONATE_STAGE_MIDTRANS_DB", errorMessage(error));
+    }
 
     return json({
-      error: "Gagal membuat pembayaran. Silakan coba lagi.",
-      diagnostic: {
-        midtrans_status: midtransResponse.status,
-        midtrans_response: data
-      }
+      error: "Gagal membuat pembayaran. Midtrans HTTP " +
+        midtransResponse.status + ": " +
+        JSON.stringify(data).slice(0, 300)
     }, 502);
   }
 
