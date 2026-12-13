@@ -568,18 +568,19 @@ async function notify(request, env) {
   // Midtrans biasanya mengirim gross_amount sebagai string desimal.
   // Beberapa jalur dapat menserialisasikannya sebagai angka; uji representasi
   // mentah dan bentuk numerik yang setara tanpa pernah melewati verifikasi hash.
-  const serverKey = String(env.MIDTRANS_SERVER_KEY).trim();
-  const amountCandidates = [...new Set([
-    rawGrossAmount,
-    grossAmount,
-    Number(grossAmount).toFixed(2)
-  ])];
+  // Midtrans sejak 28 Oktober 2026 memakai Signature Secret Key
+  // untuk signature notifikasi. Server Key tetap hanya untuk API request.
+  // Server Key dipertahankan sebagai fallback untuk notifikasi lama saat rotasi.
+  const signatureSecrets = [
+    env.MIDTRANS_SIGNATURE_SECRET_KEY,
+    env.MIDTRANS_SERVER_KEY
+  ].filter((value) => typeof value === "string" && value.length > 0);
 
   const suppliedBytes = encoder.encode(signature.toLowerCase());
   let signatureValid = false;
 
-  for (const amountValue of amountCandidates) {
-    const signedData = orderId + statusCode + amountValue + serverKey;
+  for (const secret of signatureSecrets) {
+    const signedData = orderId + statusCode + rawGrossAmount + secret;
     const expectedSignature = toHex(
       await crypto.subtle.digest("SHA-512", encoder.encode(signedData))
     );
@@ -594,8 +595,14 @@ async function notify(request, env) {
   }
 
   if (!signatureValid) {
-    console.warn("MIDTRANS_WEBHOOK_INVALID_SIGNATURE", orderId);
-    return json({ error: "Signature notifikasi tidak valid." }, 401);
+    console.warn("MIDTRANS_WEBHOOK_INVALID_SIGNATURE", JSON.stringify({
+      order_id: orderId,
+      signature_secret_configured: Boolean(env.MIDTRANS_SIGNATURE_SECRET_KEY),
+      server_key_fallback_configured: Boolean(env.MIDTRANS_SERVER_KEY),
+      gross_amount: rawGrossAmount,
+      status_code: statusCode
+    }));
+    return json({ error: "Signature notifikasi tidak valid. Periksa MIDTRANS_SIGNATURE_SECRET_KEY." }, 401);
   }
 
   const order = await env.DB.prepare(
