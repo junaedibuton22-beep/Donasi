@@ -1,4 +1,6 @@
-const json = (data, status = 200) =>
+from pathlib import Path
+
+code = r'''const json = (data, status = 200) =>
   Response.json(data, {
     status,
     headers: {
@@ -195,6 +197,9 @@ async function sha256Hex(value) {
 }
 
 async function donate(request, env, url) {
+  // Pemeriksaan aman: hanya mencatat true/false, tidak pernah mencatat isi Secret.
+  console.log("MIDTRANS KEY TERBACA:", Boolean(env.MIDTRANS_SERVER_KEY));
+
   if (!env.DB) return json({ error: "Database belum terhubung." }, 500);
   if (!env.MIDTRANS_SERVER_KEY) {
     return json({ error: "Konfigurasi pembayaran belum lengkap." }, 500);
@@ -357,3 +362,8 @@ async function top(env) {
 
   return json(results || []);
 }
+'''
+
+path = Path("/mnt/data/index.js")
+path.write_text(code, encoding="utf-8")
+print(f"File siap: {path} ({len(code.splitlines())} baris)")
