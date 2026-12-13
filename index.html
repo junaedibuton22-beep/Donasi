@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Donasi</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Plus+Jakarta+Sans:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme: light; --bg: #bfeaff; --card: #fffdf2; --ink: #1d2250; --soft: #4d5280; --line: #1d2250; --grape: #ff4fa3; --coral: #ffd60a; --sun: #ffd60a; --mint: #4cf0a0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 500 16px/1.6 "Plus Jakarta Sans", system-ui, sans-serif; }
+  h1, h2, dialog h2 { font-family: Fredoka, system-ui, sans-serif; line-height: 1.15; margin: 0; }
+  header { background: var(--grape); color: #1d2250; text-align: center; padding: 56px 20px 120px; border-radius: 0 0 50% 50% / 0 0 48px 48px; }
+  header .icon { font-size: 3rem; }
+  h1 { font-size: clamp(2.2rem, 8vw, 3.6rem); margin-bottom: 12px; }
+  header p { max-width: 46ch; margin: auto; opacity: .9; }
+  main { max-width: 960px; margin: -76px auto 0; padding: 0 16px 48px; display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); align-items: start; }
+  section { background: var(--card); border: 3px solid var(--line); border-radius: 28px; padding: 28px 20px; box-shadow: 6px 8px 0 var(--line); }
+  h2 { font-size: 1.5rem; margin-bottom: 20px; text-align: center; }
+  button, input { font: inherit; width: 100%; border-radius: 16px; border: 3px solid var(--line); background: #fff; color: inherit; padding: 14px; }
+  button { cursor: pointer; font-weight: 700; transition: transform .15s; }
+  button:active { transform: scale(.96); }
+  .chips { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-bottom: 14px; }
+  .chips button { grid-column: span 2; padding: 12px 4px; }
+  .chips button:nth-child(n+4) { grid-column: span 3; }
+  .chips i { display: block; font-style: normal; font-size: 1.7rem; }
+  .chips button[aria-pressed="true"] { background: #ff8a1f; box-shadow: 3px 4px 0 var(--line); }
+  input { margin-bottom: 12px; }
+  .primary { background: var(--coral); color: var(--ink); font: 700 1.2rem Fredoka, system-ui, sans-serif; padding: 16px; box-shadow: 0 5px 0 var(--line); }
+  button:disabled { opacity: .6; cursor: wait; }
+  :focus-visible { outline: 3px solid #7b3ff2; outline-offset: 2px; }
+  .note { margin: 0 0 16px; padding: 10px 14px; background: #fff3a8; border: 3px dashed var(--line); border-radius: 16px; font-size: .9rem; }
+  #msg { text-align: center; margin: 14px 0 0; color: var(--soft); }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; }
+  ol:not(:has(li)) { display: block; text-align: center; color: var(--soft); }
+  li { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 3px solid var(--line); border-radius: 16px; background: #fff; }
+  li b { min-width: 24px; font-family: Fredoka, system-ui, sans-serif; }
+  li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  li:nth-child(-n+3) { flex-direction: column; justify-content: center; gap: 4px; grid-row: 1; padding: 14px 6px; text-align: center; }
+  li:nth-child(-n+3) span { flex: none; max-width: 100%; }
+  li:nth-child(-n+3) strong { font-size: .9rem; }
+  li:nth-child(-n+3) b { font-size: 2rem; line-height: 1.2; }
+  li:nth-child(1) { grid-column: 2; min-height: 180px; background: var(--sun); }
+  li:nth-child(2) { grid-column: 1; min-height: 148px; background: var(--mint); }
+  li:nth-child(3) { grid-column: 3; min-height: 128px; background: #ff9f68; }
+  li:nth-child(1)::before { content: "👑"; font-size: 1.8rem; }
+  dialog { position: fixed; border: 0; border-radius: 28px; padding: 36px 24px; width: min(92vw, 380px); text-align: center; background: var(--card); color: var(--ink); }
+  dialog::backdrop { background: #170b3acc; }
+  dialog .icon { font-size: 4rem; }
+  dialog p { margin: 10px 0 24px; }
+  .confetti { position: fixed; top: -12px; width: 9px; height: 16px; animation: fall 2.6s ease-in forwards; pointer-events: none; }
+  @keyframes fall { to { transform: translateY(105vh) rotate(720deg); } }
+  @media (prefers-reduced-motion: reduce) { .confetti { display: none; } button { transition: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="icon" aria-hidden="true">🎉</div>
+  <h1>Yuk, dukung karya kami!</h1>
+  <p>Sekecil apa pun sangat berarti. Donasi mulai Rp2.500 bikin namamu nongol di papan juara.</p>
+</header>
+<main>
+  <section>
+    <h2>Mau kasih berapa?</h2>
+    <form id="form">
+      <div class="chips" id="chips"></div>
+      <input id="amount" type="number" inputmode="numeric" aria-label="Nominal lain" placeholder="Atau ketik nominal lain" min="1000" max="10000000" required>
+      <input id="name" aria-label="Nama" placeholder="Nama kamu (wajib, tidak boleh sama)" maxlength="30" pattern=".*\S.*" title="Nama wajib diisi" required>
+      <button class="primary" id="btn">Donasi sekarang</button>
+      <p id="msg" role="status"></p>
+    </form>
+  </section>
+  <section>
+    <h2>🏆 Papan juara</h2>
+    <p class="note">📌 Catatan: donasi mulai <strong>Rp2.500</strong> masuk papan juara. Di bawah itu tetap bisa donasi dan kami terima, tetapi namanya tidak ditampilkan.</p>
+    <ol id="top"></ol>
+  </section>
+</main>
+
+<dialog id="thanks">
+  <div class="icon" aria-hidden="true">🥳</div>
+  <h2 id="thanksTitle"></h2>
+  <p id="thanksText"></p>
+  <form method="dialog"><button class="primary">Sama-sama!</button></form>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const rupiah = (n) => "Rp" + n.toLocaleString("id-ID");
+const KEY = "donasiTertunda";
+const save = (id) => { try { id ? localStorage.setItem(KEY, id) : localStorage.removeItem(KEY); } catch {} };
+const saved = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+
+const chips = [[5000, "🍬"], [10000, "☕"], [25000, "🍜"], [50000, "🎁"], [100000, "🚀"]].map(([v, emoji]) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  const icon = document.createElement("i");
+  icon.textContent = emoji;
+  icon.setAttribute("aria-hidden", "true");
+  b.append(icon, rupiah(v));
+  b.dataset.value = v;
+  b.onclick = () => { $("amount").value = v; mark(); };
+  $("chips").append(b);
+  return b;
+});
+const mark = () => {
+  chips.forEach((b) => b.setAttribute("aria-pressed", b.dataset.value === $("amount").value));
+  const v = Number($("amount").value);
+  $("btn").textContent = v >= 1000 ? `Donasi ${rupiah(v)}` : "Donasi sekarang";
+};
+$("amount").oninput = mark;
+$("amount").value = 25000;
+mark();
+
+$("form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("btn").disabled = true;
+  $("msg").textContent = "Membuka halaman pembayaran...";
+  try {
+    const res = await fetch("/api/donate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: $("name").value, amount: Number($("amount").value) }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    save(data.order_id);
+    location.href = data.redirect_url;
+  } catch (err) {
+    $("msg").textContent = err.message;
+    $("btn").disabled = false;
+  }
+};
+// Aktifkan lagi tombol jika pengguna kembali dengan tombol "back"
+addEventListener("pageshow", () => { $("btn").disabled = false; $("msg").textContent = ""; });
+
+async function loadTop() {
+  try {
+    const res = await fetch("/api/top");
+    if (!res.ok) return;
+    const rows = await res.json();
+    $("top").replaceChildren(...rows.map((d, i) => {
+      const li = document.createElement("li");
+      for (const [tag, text] of [["b", i + 1], ["span", d.name], ["strong", rupiah(d.amount)]]) {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        li.append(el);
+      }
+      return li;
+    }));
+    if (!rows.length) $("top").textContent = "Belum ada donatur. Jadilah yang pertama.";
+  } catch {}
+}
+
+// Cek status tiap 3 detik; ucapan muncul hanya jika server menyatakan lunas
+async function watch(id, tries = 0) {
+  try {
+    const res = await fetch("/api/status?order_id=" + encodeURIComponent(id));
+    const d = res.ok ? await res.json() : null;
+    if (d?.status === "paid") {
+      save(null);
+      history.replaceState(null, "", "/");
+      $("msg").textContent = "";
+      $("thanksTitle").textContent = `Terima kasih, ${d.name}!`;
+      $("thanksText").textContent = `Donasi ${rupiah(d.amount)} sudah kami terima. ${d.amount >= 2500 ? "Namamu sudah masuk papan juara!" : "Donasi di bawah Rp2.500 tidak ditampilkan di papan juara."}`;
+      $("thanks").showModal();
+      for (let i = 0; i < 60; i++) {
+        const c = document.createElement("span");
+        c.className = "confetti";
+        c.style.cssText = `left:${Math.random() * 100}%;animation-delay:${Math.random()}s;background:${["#ffc93c", "#ff5c7a", "#5fe0b7", "#6a35e8"][i % 4]}`;
+        $("thanks").append(c);
+        setTimeout(() => c.remove(), 4000);
+      }
+      return loadTop();
+    }
+    if (d?.status === "failed") {
+      save(null);
+      $("msg").textContent = "Pembayaran tidak berhasil. Silakan coba lagi.";
+      return;
+    }
+  } catch {}
+  if (tries < 100) {
+    $("msg").textContent = "Menunggu konfirmasi pembayaran...";
+    setTimeout(watch, 3000, id, tries + 1);
+  } else {
+    $("msg").textContent = "Belum terkonfirmasi. Muat ulang halaman untuk memeriksa lagi.";
+  }
+}
+
+const pending = new URLSearchParams(location.search).get("donasi") || saved();
+if (pending) watch(pending);
+loadTop();
+setInterval(() => { if (!document.hidden) loadTop(); }, 60000);
+</script>
+</body>
+</html>
