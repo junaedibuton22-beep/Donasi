@@ -1,5 +1,3 @@
-from pathlib import Path
-
 code = r'''const json = (data, status = 200) =>
   Response.json(data, {
     status,
