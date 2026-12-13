@@ -4,7 +4,7 @@
   "compatibility_date": "2026-12-13",
   "assets": { "directory": "./public" },
   "d1_databases": [
-    { "binding": "DB", "database_name": "donasi-db", "database_id": "GANTI_DENGAN_DATABASE_ID" }
+    { "binding": "DB", "database_name": "donasi-db", "database_id": "f80bdb57-1cdb-47ba-ab28-7fd8c7dabc2d" }
   ],
   // "false" = mode uji coba (sandbox), "true" = uang asli
   "vars": { "MIDTRANS_PRODUCTION": "false" },
