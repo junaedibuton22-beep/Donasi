@@ -511,7 +511,16 @@ async function notify(request, env) {
     return json({ error: "Konfigurasi server belum lengkap." }, 500);
   }
 
-  const notification = await request.json().catch(() => null);
+  // Baca body mentah agar format gross_amount (misalnya 25000.00)
+  // tidak berubah menjadi 25000 ketika JSON diparse.
+  const rawBody = await request.text();
+  let notification;
+
+  try {
+    notification = JSON.parse(rawBody);
+  } catch {
+    notification = null;
+  }
 
   if (!notification || typeof notification !== "object") {
     return json({ error: "Payload notifikasi tidak valid." }, 400);
@@ -519,7 +528,20 @@ async function notify(request, env) {
 
   const orderId = String(notification.order_id || "");
   const statusCode = String(notification.status_code || "");
-  const grossAmount = String(notification.gross_amount || "");
+  const grossMatch = rawBody.match(/"gross_amount"\\s*:\\s*("(?:\\\\.|[^"\\\\])*"|[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?)/);
+  let rawGrossAmount = String(notification.gross_amount ?? "");
+
+  if (grossMatch) {
+    try {
+      rawGrossAmount = grossMatch[1].startsWith('"')
+        ? JSON.parse(grossMatch[1])
+        : grossMatch[1];
+    } catch {
+      rawGrossAmount = String(notification.gross_amount ?? "");
+    }
+  }
+
+  const grossAmount = String(notification.gross_amount ?? "");
   const signature = String(notification.signature_key || "");
 
   if (!/^DON-[0-9a-f-]{36}$/i.test(orderId)) {
@@ -535,15 +557,35 @@ async function notify(request, env) {
     return json({ error: "Data atau signature notifikasi tidak lengkap." }, 400);
   }
 
-  const signedData = orderId + statusCode + grossAmount + env.MIDTRANS_SERVER_KEY;
-  const expectedSignature = toHex(
-    await crypto.subtle.digest("SHA-512", encoder.encode(signedData))
-  );
+  // Midtrans biasanya mengirim gross_amount sebagai string desimal.
+  // Beberapa jalur dapat menserialisasikannya sebagai angka; uji representasi
+  // mentah dan bentuk numerik yang setara tanpa pernah melewati verifikasi hash.
+  const serverKey = String(env.MIDTRANS_SERVER_KEY).trim();
+  const amountCandidates = [...new Set([
+    rawGrossAmount,
+    grossAmount,
+    Number(grossAmount).toFixed(2)
+  ])];
 
   const suppliedBytes = encoder.encode(signature.toLowerCase());
-  const expectedBytes = encoder.encode(expectedSignature);
+  let signatureValid = false;
 
-  if (!constantTimeEqual(suppliedBytes, expectedBytes)) {
+  for (const amountValue of amountCandidates) {
+    const signedData = orderId + statusCode + amountValue + serverKey;
+    const expectedSignature = toHex(
+      await crypto.subtle.digest("SHA-512", encoder.encode(signedData))
+    );
+
+    if (constantTimeEqual(
+      suppliedBytes,
+      encoder.encode(expectedSignature)
+    )) {
+      signatureValid = true;
+      break;
+    }
+  }
+
+  if (!signatureValid) {
     console.warn("MIDTRANS_WEBHOOK_INVALID_SIGNATURE", orderId);
     return json({ error: "Signature notifikasi tidak valid." }, 401);
   }
