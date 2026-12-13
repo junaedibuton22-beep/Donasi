@@ -8,7 +8,7 @@ const json = (data, status = 200) =>
   });
 
 const encoder = new TextEncoder();
-const PBKDF2_ITERATIONS = 210000;
+const PBKDF2_ITERATIONS = 100000;
 const PIN_MIN = 6;
 const PIN_MAX = 12;
 const DONATION_MIN = 1000;
