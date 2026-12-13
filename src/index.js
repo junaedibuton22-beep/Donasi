@@ -1,5 +1,9 @@
-const json = (data, status = 200) => Response.json(data, { status });
 
+JavaScript
+Index
+ · JS
+const json = (data, status = 200) => Response.json(data, { status });
+ 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -15,7 +19,7 @@ export default {
     }
   },
 };
-
+ 
 async function donate(request, env, url) {
   const body = await request.json().catch(() => ({}));
   const name = String(body.name ?? "").normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim().slice(0, 30);
@@ -37,7 +41,7 @@ async function donate(request, env, url) {
   if (!inserted.meta.changes) {
     return json({ error: "Nama sudah dipakai. Silakan pakai nama lain." }, 409);
   }
-
+ 
   const host = env.MIDTRANS_PRODUCTION === "true" ? "app.midtrans.com" : "app.sandbox.midtrans.com";
   const res = await fetch(`https://${host}/snap/v1/transactions`, {
     method: "POST",
@@ -61,11 +65,11 @@ async function donate(request, env, url) {
   }
   return json({ redirect_url: data.redirect_url, order_id: orderId });
 }
-
+ 
 async function notify(request, env) {
   const n = await request.json().catch(() => null);
   if (!n) return json({ error: "Data tidak valid" }, 400);
-
+ 
   // Verifikasi bahwa notifikasi benar dari Midtrans
   const enc = new TextEncoder();
   const hash = await crypto.subtle.digest("SHA-512",
@@ -75,12 +79,12 @@ async function notify(request, env) {
   if (given.length !== expected.length || !crypto.subtle.timingSafeEqual(given, expected)) {
     return json({ error: "Signature salah" }, 403);
   }
-
+ 
   const s = n.transaction_status;
   let status = null;
   if (s === "settlement" || (s === "capture" && n.fraud_status === "accept")) status = "paid";
   else if (["cancel", "expire", "refund", "chargeback"].includes(s)) status = "failed";
-
+ 
   if (status === "paid") {
     // paid_at hanya diisi sekali, walau notifikasi dikirim berulang
     await env.DB.prepare(
@@ -91,8 +95,19 @@ async function notify(request, env) {
   }
   return json({ ok: true });
 }
-
+ 
 // Status satu donasi, dipakai halaman untuk menampilkan ucapan terima kasih
 async function status(url, env) {
   const row = await env.DB.prepare("SELECT name, amount, status FROM donations WHERE order_id = ?")
-    .bind(url.searchParams.get("order_id") ??
+    .bind(url.searchParams.get("order_id") ?? "").first();
+  return row ? json(row) : json({ error: "Tidak ditemukan" }, 404);
+}
+ 
+async function top(env) {
+  // Nominal terbesar dulu; jika sama, yang lebih dulu membayar di atas
+  const { results } = await env.DB.prepare(
+    "SELECT name, amount FROM donations WHERE status = 'paid' AND amount >= 2500 ORDER BY amount DESC, paid_at ASC, rowid ASC"
+  ).all();
+  return json(results);
+}
+ 
