@@ -15,13 +15,14 @@ const ADMIN_HTML = String.raw`<!doctype html>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172033;font:15px system-ui,sans-serif}main{max-width:1100px;margin:28px auto;padding:16px}section{background:white;border:1px solid #dbe2ea;border-radius:14px;padding:18px;margin:14px 0}h1{margin:0 0 6px}input,button{font:inherit;padding:11px;border:1px solid #cbd5e1;border-radius:8px}input{width:100%;margin:7px 0}button{background:#172033;color:white;cursor:pointer}button:disabled{opacity:.5}#login{max-width:420px;margin:12vh auto}#status{white-space:pre-wrap;color:#b42318}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:760px}th,td{text-align:left;padding:10px;border-bottom:1px solid #e2e8f0;font-size:13px}th{background:#f8fafc}.muted{color:#64748b;font-size:13px}.row{display:flex;gap:8px;align-items:center}.row input{max-width:260px}.hidden{display:none}
 </style></head><body><main>
 <section id="login"><h1>Admin Donasi</h1><p class="muted">Masukkan password admin.</p><input id="password" type="password" autocomplete="current-password" placeholder="Password admin"><button id="enter">Masuk</button><p id="status"></p></section>
-<section id="panel" class="hidden"><div class="row"><div style="flex:1"><h1>Dashboard Donasi</h1><p class="muted">Data donatur dan seluruh transaksi. PIN tidak ditampilkan.</p></div><button id="logout">Keluar</button></div><p id="msg" class="muted"></p><div class="tablewrap"><table><thead><tr><th>Donatur</th><th>ID Donatur</th><th>Transaksi</th><th>Nominal</th><th>Status</th><th>Waktu transaksi</th><th>Daftar akun</th><th>Reset PIN</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section id="panel" class="hidden"><div class="row"><div style="flex:1"><h1>Dashboard Donasi</h1><p class="muted">Data donatur dan seluruh transaksi. PIN tidak ditampilkan.</p></div><button id="logout">Keluar</button></div><p id="msg" class="muted"></p><div class="tablewrap"><table><thead><tr><th>Donatur</th><th>ID Donatur</th><th>Transaksi</th><th>Nominal</th><th>Status</th><th>Waktu transaksi</th><th>Daftar akun</th><th>Status akun</th><th>Aksi akun</th><th>Reset PIN</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 </main><script>
 let secret=sessionStorage.getItem("donasi_admin_password")||"";
 const $=id=>document.getElementById(id);
 function showPanel(on){$("login").classList.toggle("hidden",on);$("panel").classList.toggle("hidden",!on)}
 async function api(path,body){return fetch(path,{method:body?"POST":"GET",headers:{"x-admin-password":secret,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,cache:"no-store"})}
-async function load(){ $("msg").textContent="Memuat data...";try{const r=await api("/api/admin/data");const d=await r.json();if(!r.ok)throw Error(d.error||"Gagal memuat");$("rows").replaceChildren();for(const x of d.rows){const tr=document.createElement("tr");const vals=[x.name,"#"+x.donor_id,x.order_id||"—",x.amount==null?"—":"Rp"+Number(x.amount).toLocaleString("id-ID"),x.status||"Belum ada transaksi",x.created_at?new Date(x.created_at).toLocaleString("id-ID"):"—",new Date(x.donor_created_at).toLocaleString("id-ID")];for(const v of vals){const td=document.createElement("td");td.textContent=v;tr.append(td)}const td=document.createElement("td");if(x.donor_id){const b=document.createElement("button");b.textContent="Reset PIN";b.onclick=()=>resetPin(x.donor_id,x.name);td.append(b)}tr.append(td);$("rows").append(tr)}$("msg").textContent="Berhasil memuat "+d.rows.length+" baris."}catch(e){$("msg").textContent=e.message; if(e.message.toLowerCase().includes("admin")){sessionStorage.removeItem("donasi_admin_password");showPanel(false)}}}
+async function load(){ $("msg").textContent="Memuat data...";try{const r=await api("/api/admin/data");const d=await r.json();if(!r.ok)throw Error(d.error||"Gagal memuat");$("rows").replaceChildren();for(const x of d.rows){const tr=document.createElement("tr");const vals=[x.name,"#"+(x.donor_id||"—"),x.order_id||"—",x.amount==null?"—":"Rp"+Number(x.amount).toLocaleString("id-ID"),x.status||"Belum ada transaksi",x.created_at?new Date(x.created_at).toLocaleString("id-ID"):"—",x.donor_created_at?new Date(x.donor_created_at).toLocaleString("id-ID"):"—"];for(const v of vals){const td=document.createElement("td");td.textContent=v;tr.append(td)}const state=document.createElement("td");state.textContent=x.deleted_at?("Menunggu penghapusan · "+new Date(x.purge_after).toLocaleString("id-ID")):"Aktif";tr.append(state);const actions=document.createElement("td");if(x.donor_id){const b=document.createElement("button");b.textContent=x.deleted_at?"Pulihkan":"Hapus 5 hari";b.onclick=()=>accountAction(x.donor_id,x.name,!!x.deleted_at);actions.append(b)}tr.append(actions);const td=document.createElement("td");if(x.donor_id&&!x.deleted_at){const b=document.createElement("button");b.textContent="Reset PIN";b.onclick=()=>resetPin(x.donor_id,x.name);td.append(b)}tr.append(td);$("rows").append(tr)}$("msg").textContent="Berhasil memuat "+d.rows.length+" baris."}catch(e){$("msg").textContent=e.message; if(e.message.toLowerCase().includes("admin")){sessionStorage.removeItem("donasi_admin_password");showPanel(false)}}}
+async function accountAction(id,name,restore){const verb=restore?"pulihkan":"jadwalkan penghapusan";if(!confirm("Yakin ingin "+verb+" akun "+name+"?"))return;try{const r=await api(restore?"/api/admin/restore-account":"/api/admin/delete-account",{donor_id:id});const d=await r.json();if(!r.ok)throw Error(d.error||"Aksi gagal");alert(restore?"Akun berhasil dipulihkan.":"Akun dijadwalkan dihapus dalam 5 hari. Riwayat donasi tetap tersimpan.");load()}catch(e){alert(e.message)}}
 async function resetPin(id,name){const pin=prompt("Buat PIN baru untuk "+name+" (6–12 angka). Berikan PIN ini secara pribadi kepada donatur:");if(pin===null)return;if(!/^\d{6,12}$/.test(pin)){alert("PIN harus 6 sampai 12 angka.");return}if(!confirm("Reset PIN akun "+name+" sekarang?"))return;try{const r=await api("/api/admin/reset-pin",{donor_id:id,pin});const d=await r.json();if(!r.ok)throw Error(d.error||"Reset gagal");alert("PIN berhasil direset. Sampaikan PIN baru kepada donatur melalui WhatsApp.");}catch(e){alert(e.message)}}
 $("enter").onclick=async()=>{secret=$("password").value;if(!secret){$("status").textContent="Password wajib diisi.";return}const r=await api("/api/admin/data");if(r.ok){sessionStorage.setItem("donasi_admin_password",secret);showPanel(true);load()}else{$("status").textContent="Password salah atau akses ditolak.";secret=""}};
 $("password").addEventListener("keydown",e=>{if(e.key==="Enter")$("enter").click()});
@@ -59,6 +60,8 @@ export default {
         return await adminData(env);
       }
 
+      if (url.pathname === "/api/admin/delete-account" && request.method === "POST") { if (!await isAdmin(request, env)) return json({error:"Password admin salah atau tidak tersedia."},401); return await adminDeleteAccount(request,env); }
+      if (url.pathname === "/api/admin/restore-account" && request.method === "POST") { if (!await isAdmin(request, env)) return json({error:"Password admin salah atau tidak tersedia."},401); return await adminRestoreAccount(request,env); }
       if (url.pathname === "/api/admin/reset-pin" && request.method === "POST") {
         if (!await isAdmin(request, env)) return json({ error: "Password admin salah atau tidak tersedia." }, 401);
         return await adminResetPin(request, env);
@@ -110,17 +113,18 @@ async function isAdmin(request, env) {
   return constantTimeEqual(encoder.encode(supplied), encoder.encode(expected));
 }
 
+async function purgeExpiredDonors(env) { await env.DB.prepare("DELETE FROM donors WHERE deleted_at IS NOT NULL AND purge_after <= ?").bind(Date.now()).run(); }
+
+async function adminDeleteAccount(request,env){const b=await request.json().catch(()=>({}));const id=Number(b.donor_id);if(!Number.isSafeInteger(id)||id<1)return json({error:"ID donatur tidak valid."},400);const d=await env.DB.prepare("SELECT id,deleted_at,purge_after FROM donors WHERE id=?").bind(id).first();if(!d)return json({error:"Akun tidak ditemukan atau sudah dihapus permanen."},404);if(d.deleted_at)return json({ok:true,purge_after:d.purge_after});const now=Date.now(),purge=now+5*24*60*60*1000;await env.DB.prepare("UPDATE donors SET deleted_at=?,purge_after=? WHERE id=?").bind(now,purge,id).run();return json({ok:true,purge_after:purge});}
+
+async function adminRestoreAccount(request,env){const b=await request.json().catch(()=>({}));const id=Number(b.donor_id);if(!Number.isSafeInteger(id)||id<1)return json({error:"ID donatur tidak valid."},400);const d=await env.DB.prepare("SELECT id,deleted_at,purge_after FROM donors WHERE id=?").bind(id).first();if(!d)return json({error:"Batas pemulihan habis atau akun tidak ditemukan."},404);if(!d.deleted_at)return json({ok:true});if(Number(d.purge_after)<=Date.now()){await purgeExpiredDonors(env);return json({error:"Batas pemulihan 5 hari sudah habis."},410);}await env.DB.prepare("UPDATE donors SET deleted_at=NULL,purge_after=NULL WHERE id=?").bind(id).run();return json({ok:true});}
+
 async function adminData(env) {
+  await purgeExpiredDonors(env);
   if (!env.DB) return json({ error: "Database belum terhubung." }, 500);
-  const result = await env.DB.prepare(
-    `SELECT d.id AS donor_id, d.name, d.created_at AS donor_created_at,
-            x.order_id, x.amount, x.status, x.created_at
-     FROM donors d
-     LEFT JOIN donations x ON x.donor_id = d.id
-     ORDER BY d.created_at DESC, x.created_at DESC
-     LIMIT 1000`
-  ).all();
-  return json({ rows: result.results || [] });
+  const result = await env.DB.prepare(`SELECT d.id AS donor_id,d.name,d.created_at AS donor_created_at,d.deleted_at,d.purge_after,x.order_id,x.amount,x.status,x.created_at FROM donors d LEFT JOIN donations x ON x.donor_id=d.id ORDER BY d.created_at DESC,x.created_at DESC LIMIT 1000`).all();
+  const old = await env.DB.prepare(`SELECT NULL AS donor_id,x.name,NULL AS donor_created_at,NULL AS deleted_at,NULL AS purge_after,x.order_id,x.amount,x.status,x.created_at FROM donations x LEFT JOIN donors d ON d.id=x.donor_id WHERE d.id IS NULL ORDER BY x.created_at DESC LIMIT 1000`).all();
+  return json({ rows: [...(result.results||[]),...(old.results||[])] });
 }
 
 async function adminResetPin(request, env) {
@@ -231,8 +235,9 @@ async function verifyPin(pin, saltHex, expectedHex) {
 async function getOrCreateDonor(env, name, pin) {
   const key = nameKey(name);
 
+  await purgeExpiredDonors(env);
   let donor = await env.DB.prepare(
-    "SELECT id, name, pin_salt, pin_hash FROM donors WHERE name_key = ?"
+    "SELECT id, name, pin_salt, pin_hash, deleted_at, purge_after FROM donors WHERE name_key = ?"
   ).bind(key).first();
 
   if (donor) {
@@ -242,10 +247,8 @@ async function getOrCreateDonor(env, name, pin) {
       donor.pin_hash
     );
 
-    if (!valid) {
-      return { error: "PIN salah untuk nama tersebut." };
-    }
-
+    if (!valid) return { error: "PIN salah untuk nama tersebut." };
+    if (donor.deleted_at) { if (Number(donor.purge_after)<=Date.now()) { await purgeExpiredDonors(env); return {error:"Masa pemulihan akun sudah habis. Daftar sebagai akun baru."}; } await env.DB.prepare("UPDATE donors SET deleted_at=NULL,purge_after=NULL WHERE id=?").bind(donor.id).run(); }
     return { donor };
   }
 
@@ -265,7 +268,7 @@ async function getOrCreateDonor(env, name, pin) {
     ).run();
   } catch (error) {
     const existing = await env.DB.prepare(
-      "SELECT id, name, pin_salt, pin_hash FROM donors WHERE name_key = ?"
+      "SELECT id, name, pin_salt, pin_hash, deleted_at, purge_after FROM donors WHERE name_key = ?"
     ).bind(key).first();
 
     if (!existing) {
