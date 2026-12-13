@@ -184,9 +184,7 @@ async function getOrCreateDonor(env, name, pin) {
     ).bind(key).first();
 
     if (!existing) {
-      throw new Error(
-        "DONOR_INSERT_FAILED: " + errorMessage(error)
-      );
+      throw new Error("DONOR_INSERT_FAILED: " + errorMessage(error));
     }
 
     const valid = await verifyPin(
@@ -213,6 +211,15 @@ async function getOrCreateDonor(env, name, pin) {
   }
 
   return { donor, created: true };
+}
+
+async function sha256Hex(value) {
+  return toHex(
+    await crypto.subtle.digest(
+      "SHA-256",
+      encoder.encode(value)
+    )
+  );
 }
 
 async function checkPinRateLimit(env, request, key) {
@@ -272,26 +279,52 @@ async function clearPinFailures(env, attemptKey) {
   ).bind(attemptKey).run();
 }
 
-async function sha256Hex(value) {
-  return toHex(
-    await crypto.subtle.digest(
-      "SHA-256",
-      encoder.encode(value)
-    )
+function midtransApiHost(env) {
+  return env.MIDTRANS_PRODUCTION === "true"
+    ? "api.midtrans.com"
+    : "api.sandbox.midtrans.com";
+}
+
+async function getMidtransStatus(env, orderId) {
+  const response = await fetch(
+    `https://${midtransApiHost(env)}/v2/${encodeURIComponent(orderId)}/status`,
+    {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Authorization: "Basic " + btoa(`${env.MIDTRANS_SERVER_KEY}:`)
+      }
+    }
+  );
+
+  const result = await response.json().catch(() => null);
+
+  if (!response.ok || !result) {
+    throw new Error(
+      `Midtrans Status API HTTP ${response.status}: ${
+        JSON.stringify(result).slice(0, 200)
+      }`
+    );
+  }
+
+  return result;
+}
+
+function validMidtransOrder(result, order) {
+  return (
+    String(result.order_id) === String(order.order_id) &&
+    result.currency === "IDR" &&
+    Number(result.gross_amount) === Number(order.amount)
   );
 }
 
 async function donate(request, env, url) {
   if (!env.DB) {
-    return json({
-      error: "Database belum terhubung."
-    }, 500);
+    return json({ error: "Database belum terhubung." }, 500);
   }
 
   if (!env.MIDTRANS_SERVER_KEY) {
-    return json({
-      error: "Konfigurasi pembayaran belum lengkap."
-    }, 500);
+    return json({ error: "Konfigurasi pembayaran belum lengkap." }, 500);
   }
 
   const body = await request.json().catch(() => ({}));
@@ -325,11 +358,8 @@ async function donate(request, env, url) {
   try {
     rate = await checkPinRateLimit(env, request, key);
   } catch (error) {
-    const detail = errorMessage(error);
-    console.error("DONATE_STAGE_RATE_LIMIT", detail);
-
     return json({
-      error: "Gagal memeriksa batas percobaan PIN: " + detail
+      error: "Gagal memeriksa batas percobaan PIN: " + errorMessage(error)
     }, 500);
   }
 
@@ -344,15 +374,10 @@ async function donate(request, env, url) {
   try {
     account = await getOrCreateDonor(env, name, pin);
   } catch (error) {
-    const detail = errorMessage(error);
-
-    console.error("DONATE_STAGE_DONOR", JSON.stringify({
-      error: detail,
-      stack: String(error?.stack || "")
-    }));
+    console.error("DONATE_STAGE_DONOR", errorMessage(error));
 
     return json({
-      error: "Gagal memproses akun donatur: " + detail
+      error: "Gagal memproses akun donatur: " + errorMessage(error)
     }, 500);
   }
 
@@ -360,28 +385,22 @@ async function donate(request, env, url) {
     try {
       await recordPinFailure(env, rate.attemptKey);
     } catch (error) {
-      console.error("DONATE_STAGE_RECORD_PIN", errorMessage(error));
+      console.error("RECORD_PIN_ERROR", errorMessage(error));
     }
 
-    return json({
-      error: account.error
-    }, 401);
+    return json({ error: account.error }, 401);
   }
 
   try {
     await clearPinFailures(env, rate.attemptKey);
   } catch (error) {
-    const detail = errorMessage(error);
-    console.error("DONATE_STAGE_CLEAR_PIN", detail);
-
     return json({
-      error: "Gagal memperbarui catatan percobaan PIN: " + detail
+      error: "Gagal memperbarui catatan percobaan PIN: " + errorMessage(error)
     }, 500);
   }
 
   const donor = account.donor;
   const orderId = "DON-" + crypto.randomUUID();
-  const now = Date.now();
 
   try {
     await env.DB.prepare(
@@ -393,14 +412,11 @@ async function donate(request, env, url) {
       donor.id,
       donor.name,
       amount,
-      now
+      Date.now()
     ).run();
   } catch (error) {
-    const detail = errorMessage(error);
-    console.error("DONATE_STAGE_DONATION_INSERT", detail);
-
     return json({
-      error: "Gagal menyimpan data donasi: " + detail
+      error: "Gagal menyimpan data donasi: " + errorMessage(error)
     }, 500);
   }
 
@@ -408,17 +424,11 @@ async function donate(request, env, url) {
     env.DEMO_MODE === "true" &&
     env.MIDTRANS_PRODUCTION !== "true"
   ) {
-    try {
-      await env.DB.prepare(
-        `UPDATE donations
-         SET status = 'paid', paid_at = ?
-         WHERE order_id = ?`
-      ).bind(Date.now(), orderId).run();
-    } catch (error) {
-      return json({
-        error: "Gagal memperbarui status demo: " + errorMessage(error)
-      }, 500);
-    }
+    await env.DB.prepare(
+      `UPDATE donations
+       SET status = 'paid', paid_at = ?
+       WHERE order_id = ?`
+    ).bind(Date.now(), orderId).run();
 
     return json({
       redirect_url: `/?donasi=${encodeURIComponent(orderId)}`,
@@ -440,8 +450,7 @@ async function donate(request, env, url) {
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          Authorization:
-            "Basic " + btoa(`${env.MIDTRANS_SERVER_KEY}:`)
+          Authorization: "Basic " + btoa(`${env.MIDTRANS_SERVER_KEY}:`)
         },
         body: JSON.stringify({
           transaction_details: {
@@ -462,42 +471,23 @@ async function donate(request, env, url) {
       }
     );
   } catch (error) {
-    const detail = errorMessage(error);
-
-    try {
-      await env.DB.prepare(
-        `UPDATE donations
-         SET status = 'failed'
-         WHERE order_id = ? AND status = 'pending'`
-      ).bind(orderId).run();
-    } catch (dbError) {
-      console.error("DONATE_STAGE_MIDTRANS_DB", errorMessage(dbError));
-    }
-
-    console.error("DONATE_STAGE_MIDTRANS_FETCH", detail);
+    await env.DB.prepare(
+      `UPDATE donations SET status = 'failed'
+       WHERE order_id = ? AND status = 'pending'`
+    ).bind(orderId).run();
 
     return json({
-      error: "Tidak dapat menghubungi Midtrans: " + detail
+      error: "Tidak dapat menghubungi Midtrans: " + errorMessage(error)
     }, 502);
   }
 
   const data = await midtransResponse.json().catch(() => ({}));
 
   if (!midtransResponse.ok || !data.redirect_url) {
-    console.error("DONATE_STAGE_MIDTRANS_RESPONSE", JSON.stringify({
-      status: midtransResponse.status,
-      response: data
-    }));
-
-    try {
-      await env.DB.prepare(
-        `UPDATE donations
-         SET status = 'failed'
-         WHERE order_id = ? AND status = 'pending'`
-      ).bind(orderId).run();
-    } catch (error) {
-      console.error("DONATE_STAGE_MIDTRANS_DB", errorMessage(error));
-    }
+    await env.DB.prepare(
+      `UPDATE donations SET status = 'failed'
+       WHERE order_id = ? AND status = 'pending'`
+    ).bind(orderId).run();
 
     return json({
       error: "Gagal membuat pembayaran. Midtrans HTTP " +
@@ -513,115 +503,48 @@ async function donate(request, env, url) {
 }
 
 /*
- * NOTIFIKASI MIDTRANS
- * Webhook hanya digunakan untuk mengambil order_id.
- * Status pembayaran diverifikasi ulang langsung ke Midtrans.
+ * WEBHOOK MIDTRANS
+ * Status transaksi diperiksa ulang ke Status API.
  */
 async function notify(request, env) {
   if (!env.DB || !env.MIDTRANS_SERVER_KEY) {
-    return json({
-      error: "Database atau konfigurasi Midtrans belum tersedia."
-    }, 500);
+    return json({ error: "Konfigurasi server belum lengkap." }, 500);
   }
 
   const notification = await request.json().catch(() => null);
 
-  if (!notification || !notification.order_id) {
-    return json({
-      error: "Order ID notifikasi tidak ditemukan."
-    }, 400);
+  if (!notification?.order_id) {
+    return json({ error: "Order ID notifikasi tidak ditemukan." }, 400);
   }
 
   const orderId = String(notification.order_id);
 
   if (!/^DON-[0-9a-f-]{36}$/i.test(orderId)) {
-    return json({
-      error: "Format Order ID tidak valid."
-    }, 400);
+    return json({ error: "Format Order ID tidak valid." }, 400);
   }
 
   const order = await env.DB.prepare(
     `SELECT order_id, amount, status
-     FROM donations
-     WHERE order_id = ?`
+     FROM donations WHERE order_id = ?`
   ).bind(orderId).first();
 
   if (!order) {
-    return json({
-      error: "Order tidak ditemukan."
-    }, 404);
+    return json({ error: "Order tidak ditemukan." }, 404);
   }
 
-  const host = env.MIDTRANS_PRODUCTION === "true"
-    ? "api.midtrans.com"
-    : "api.sandbox.midtrans.com";
+  const result = await getMidtransStatus(env, orderId);
 
-  let response;
-
-  try {
-    response = await fetch(
-      `https://${host}/v2/${encodeURIComponent(orderId)}/status`,
-      {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          Authorization:
-            "Basic " + btoa(`${env.MIDTRANS_SERVER_KEY}:`)
-        }
-      }
-    );
-  } catch (error) {
-    console.error("MIDTRANS_STATUS_FETCH_ERROR", errorMessage(error));
-
-    return json({
-      error: "Gagal menghubungi pemeriksaan status Midtrans."
-    }, 502);
-  }
-
-  const result = await response.json().catch(() => null);
-
-  if (!response.ok || !result) {
-    console.error("MIDTRANS_STATUS_RESPONSE_ERROR", JSON.stringify({
-      http_status: response.status,
-      response: result
-    }));
-
-    return json({
-      error: "Midtrans Status API gagal. HTTP " + response.status
-    }, 502);
-  }
-
-  if (String(result.order_id) !== orderId) {
-    return json({
-      error: "Order ID dari Midtrans tidak cocok."
-    }, 400);
-  }
-
-  if (result.currency !== "IDR") {
-    return json({
-      error: "Mata uang transaksi tidak cocok."
-    }, 400);
-  }
-
-  const midtransAmount = Number(result.gross_amount);
-
-  if (
-    !Number.isFinite(midtransAmount) ||
-    midtransAmount !== Number(order.amount)
-  ) {
-    return json({
-      error: "Nominal transaksi Midtrans tidak cocok."
-    }, 400);
+  if (!validMidtransOrder(result, order)) {
+    return json({ error: "Data transaksi Midtrans tidak cocok." }, 400);
   }
 
   const transactionStatus = String(result.transaction_status || "");
-  const fraudStatus = String(result.fraud_status || "");
 
   if (
     transactionStatus === "settlement" ||
     (
       transactionStatus === "capture" &&
-      fraudStatus === "accept"
+      result.fraud_status === "accept"
     )
   ) {
     await env.DB.prepare(
@@ -632,16 +555,10 @@ async function notify(request, env) {
          AND status != 'failed'`
     ).bind(Date.now(), orderId).run();
 
-    return json({
-      ok: true,
-      status: "paid",
-      order_id: orderId
-    });
+    return json({ ok: true, status: "paid" });
   }
 
-  if (
-    ["cancel", "expire", "deny"].includes(transactionStatus)
-  ) {
+  if (["cancel", "expire", "deny"].includes(transactionStatus)) {
     await env.DB.prepare(
       `UPDATE donations
        SET status = 'failed'
@@ -649,38 +566,96 @@ async function notify(request, env) {
          AND status = 'pending'`
     ).bind(orderId).run();
 
-    return json({
-      ok: true,
-      status: "failed",
-      order_id: orderId
-    });
+    return json({ ok: true, status: "failed" });
   }
 
   return json({
     ok: true,
-    status: transactionStatus || "pending",
-    order_id: orderId
+    status: transactionStatus || "pending"
   });
 }
 
+/*
+ * STATUS PEMBAYARAN
+ * Setiap polling dari HTML akan memeriksa Midtrans langsung.
+ */
 async function status(url, env) {
   const orderId = url.searchParams.get("order_id") || "";
 
   if (!/^DON-[0-9a-f-]{36}$/i.test(orderId)) {
-    return json({
-      error: "Order tidak valid."
-    }, 400);
+    return json({ error: "Order tidak valid." }, 400);
   }
 
-  const row = await env.DB.prepare(
-    `SELECT name, amount, status
-     FROM donations
-     WHERE order_id = ?`
+  const order = await env.DB.prepare(
+    `SELECT order_id, name, amount, status
+     FROM donations WHERE order_id = ?`
   ).bind(orderId).first();
 
-  return row
-    ? json(row)
-    : json({ error: "Tidak ditemukan." }, 404);
+  if (!order) {
+    return json({ error: "Tidak ditemukan." }, 404);
+  }
+
+  if (!env.MIDTRANS_SERVER_KEY) {
+    return json({ error: "Konfigurasi Midtrans belum tersedia." }, 500);
+  }
+
+  if (order.status !== "paid" && order.status !== "failed") {
+    let result;
+
+    try {
+      result = await getMidtransStatus(env, orderId);
+    } catch (error) {
+      console.error("STATUS_MIDTRANS_ERROR", errorMessage(error));
+
+      return json({
+        name: order.name,
+        amount: order.amount,
+        status: order.status,
+        verification_error: true
+      });
+    }
+
+    if (!validMidtransOrder(result, order)) {
+      return json({ error: "Data transaksi Midtrans tidak cocok." }, 400);
+    }
+
+    const transactionStatus = String(result.transaction_status || "");
+
+    if (
+      transactionStatus === "settlement" ||
+      (
+        transactionStatus === "capture" &&
+        result.fraud_status === "accept"
+      )
+    ) {
+      await env.DB.prepare(
+        `UPDATE donations
+         SET status = 'paid',
+             paid_at = COALESCE(paid_at, ?)
+         WHERE order_id = ?
+           AND status != 'failed'`
+      ).bind(Date.now(), orderId).run();
+
+      order.status = "paid";
+    } else if (
+      ["cancel", "expire", "deny"].includes(transactionStatus)
+    ) {
+      await env.DB.prepare(
+        `UPDATE donations
+         SET status = 'failed'
+         WHERE order_id = ?
+           AND status = 'pending'`
+      ).bind(orderId).run();
+
+      order.status = "failed";
+    }
+  }
+
+  return json({
+    name: order.name,
+    amount: order.amount,
+    status: order.status
+  });
 }
 
 async function top(env) {
